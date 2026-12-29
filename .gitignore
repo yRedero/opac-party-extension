@@ -1,0 +1,26 @@
+# Gradle & Build
+.gradle/
+build/
+out/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# Minecraft runtime & test folders
+run/
+run-server/
+run-autoshot/
+
+# Third-party compileOnly mod jars (do not commit third-party jars)
+libs/*.jar
+
+# OS
+.DS_Store
+Thumbs.db

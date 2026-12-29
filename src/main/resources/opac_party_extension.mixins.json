@@ -1,0 +1,20 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "redero.opacpartyextension.mixin.client",
+  "plugin": "redero.opacpartyextension.mixin.OPaCMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "MixinPlayerModel",
+    "MixinPartyScreen",
+    "MixinGuiMap",
+    "MixinGuiRightClickMenu",
+    "MixinPlayerTrackerMapElementReader",
+    "MixinPlayerTrackerMapElementRenderer",
+    "MixinPlayerTrackerMinimapElementReader",
+    "MixinPlayerTrackerMinimapElementRenderer"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
