@@ -103,6 +103,12 @@ public final class TeleportPearlAnimator {
             return;
         }
 
+        // Avoid restarting PHASE_LANDING if both tracker broadcast and direct player packet arrive together
+        PlayerAnimState existing = ACTIVE_BY_PLAYER.get(playerId);
+        if (phase == PHASE_LANDING && existing != null && existing.phase == PHASE_LANDING && existing.ticks <= 3) {
+            return;
+        }
+
         NEEDS_POSE_RESET.remove(playerId);
 
         int dur = durationTicks > 0 ? durationTicks

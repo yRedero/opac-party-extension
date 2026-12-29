@@ -7,6 +7,7 @@ issueTrackerURL = "https://github.com/yRedero/opac-party-extension/issues"
 modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
+logoFile = "logo.png"
 authors = "redero"
 displayURL = "https://github.com/yRedero/opac-party-extension"
 description = '''Expands Open Parties and Claims parties with distance/status/role labels, customizable party roles, XP-scaled party teleports with a 3rd-person Ender Pearl throw animation, party polls, and Xaero's World Map ping integration.'''

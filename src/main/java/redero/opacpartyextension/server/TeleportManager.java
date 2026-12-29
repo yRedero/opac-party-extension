@@ -24,6 +24,21 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TeleportManager {
     private static final Map<UUID, PendingRequest> PENDING_BY_RECEIVER = new ConcurrentHashMap<>();
     private static final Map<UUID, ActiveCast> ACTIVE_CASTS = new ConcurrentHashMap<>();
+    private static final List<DeferredLanding> DEFERRED_LANDINGS = new ArrayList<>();
+
+    private static final class DeferredLanding {
+        final UUID playerId;
+        final double x, y, z;
+        int delayTicks;
+
+        DeferredLanding(UUID playerId, double x, double y, double z, int delayTicks) {
+            this.playerId = playerId;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.delayTicks = delayTicks;
+        }
+    }
 
     private record PendingRequest(
             UUID senderId,
@@ -275,11 +290,28 @@ public final class TeleportManager {
     public static void clearAll() {
         PENDING_BY_RECEIVER.clear();
         ACTIVE_CASTS.clear();
+        DEFERRED_LANDINGS.clear();
     }
 
     public static void tick(MinecraftServer server) {
         long now = System.currentTimeMillis();
         PENDING_BY_RECEIVER.entrySet().removeIf(e -> e.getValue().expiresAtMs() < now);
+
+        if (!DEFERRED_LANDINGS.isEmpty()) {
+            Iterator<DeferredLanding> dit = DEFERRED_LANDINGS.iterator();
+            while (dit.hasNext()) {
+                DeferredLanding dl = dit.next();
+                dl.delayTicks--;
+                if (dl.delayTicks <= 0) {
+                    dit.remove();
+                    ServerPlayer p = server.getPlayerList().getPlayer(dl.playerId);
+                    if (p != null) {
+                        PacketDistributor.sendToPlayer(p, new ModNetworking.TeleportAnimPayload(
+                                p.getUUID(), (byte) 3, 16, dl.x, dl.y, dl.z));
+                    }
+                }
+            }
+        }
 
         Iterator<Map.Entry<UUID, ActiveCast>> it = ACTIVE_CASTS.entrySet().iterator();
         while (it.hasNext()) {
@@ -336,12 +368,25 @@ public final class TeleportManager {
         }
 
         ServerLevel destLevel = destination.serverLevel();
-        teleporter.teleportTo(destLevel, destination.getX(), destination.getY(), destination.getZ(),
-                destination.getYRot(), destination.getXRot());
+        boolean crossDim = !teleporter.level().dimension().equals(destLevel.dimension());
+        double dx = destination.getX();
+        double dy = destination.getY();
+        double dz = destination.getZ();
+
+        teleporter.teleportTo(destLevel, dx, dy, dz, destination.getYRot(), destination.getXRot());
         StatusManager.recordVisitedDimension(teleporter, destLevel.dimension());
 
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(destination, new ModNetworking.TeleportAnimPayload(
-                teleporter.getUUID(), (byte) 3, 16, destination.getX(), destination.getY(), destination.getZ()));
+        ModNetworking.TeleportAnimPayload landPayload = new ModNetworking.TeleportAnimPayload(
+                teleporter.getUUID(), (byte) 3, 16, dx, dy, dz);
+        // Send to destination & everyone already tracking destination
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(destination, landPayload);
+        // Always explicitly deliver to teleporter (chunk tracker may not include them on the same tick;
+        // defer 2 ticks on cross-dimension teleports so the client finishes dimension respawn first)
+        if (crossDim) {
+            DEFERRED_LANDINGS.add(new DeferredLanding(teleporter.getUUID(), dx, dy, dz, 2));
+        } else {
+            PacketDistributor.sendToPlayer(teleporter, landPayload);
+        }
 
         if (!teleporter.getUUID().equals(destination.getUUID())) {
             teleporter.sendSystemMessage(Component.literal("[Party] Teleported to " + destination.getGameProfile().getName() + ".").withStyle(ChatFormatting.GREEN));
