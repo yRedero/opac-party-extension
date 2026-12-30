@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import redero.opacpartyextension.client.ClientEventHandlers;
 import redero.opacpartyextension.client.ClientFormatUtil;
@@ -396,32 +397,24 @@ public abstract class MixinPartyScreen extends Screen {
     }
 
     /**
-     * Inline member status & thin HP bar directly inside OPAC's original sidebar rows.
+     * Truncates long member names with "..." so they never overlap our right-aligned role/status/distance badge,
+     * and draws the thin 1px HP bar + badge directly inside OPAC's original sidebar rows.
      */
-    @Inject(method = "lambda$static$2",
+    @Redirect(method = "lambda$static$2",
             at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/client/gui/GuiGraphics;drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)I",
-                    shift = At.Shift.AFTER))
-    private static void opacPartyExt$renderMemberRowStatus(GuiGraphics g, IPartyMember member,
-                                                           int width, int height, int mouseX, int mouseY,
-                                                           float partialTicks, boolean hovered, boolean selected,
-                                                           Consumer<?> tooltipConsumer, CallbackInfo ci) {
-        if (member == null) return;
-        PartyMemberStatusData st = ClientPartyCache.getStatus(member.getUUID());
-        if (st == null) return;
+                    target = "Lnet/minecraft/client/gui/GuiGraphics;drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)I"))
+    private static int opacPartyExt$renderMemberRowWithClip(GuiGraphics g, Font font, Component nameComp,
+                                                            int nameX, int nameY, int nameColor,
+                                                            GuiGraphics rowG, IPartyMember member,
+                                                            int width, int height, int mouseX, int mouseY,
+                                                            float partialTicks, boolean hovered, boolean selected,
+                                                            Consumer<?> tooltipConsumer) {
+        PartyMemberStatusData st = member != null ? ClientPartyCache.getStatus(member.getUUID()) : null;
+        if (st == null) {
+            return g.drawString(font, nameComp, nameX, nameY, nameColor);
+        }
 
-        Minecraft mc = Minecraft.getInstance();
-        Font font = mc.font;
-        LocalPlayer self = mc.player;
-
-        // Thin 1px HP bar along the bottom edge of the member row
-        float hpRatio = Math.max(0.0f, Math.min(1.0f, st.health() / Math.max(1.0f, st.maxHealth())));
-        int hpColor = st.lowHp() ? 0xFFFF3333 : (hpRatio > 0.6f ? 0xFF44DD55 : 0xFFFFCC33);
-        int barW = Math.max(8, width - 4);
-        g.fill(2, height - 2, 2 + barW, height - 1, 0x88000000);
-        g.fill(2, height - 2, 2 + Math.round(barW * hpRatio), height - 1, hpColor);
-
-        // Right-aligned compact badge: combat/low-hp/3-letter role/distance
+        LocalPlayer self = Minecraft.getInstance().player;
         CustomRoleData role = ClientPartyCache.resolveRole(st.roleId());
         StringBuilder badge = new StringBuilder();
         if (st.inCombat()) badge.append("⚔");
@@ -434,11 +427,41 @@ public abstract class MixinPartyScreen extends Screen {
             if (!badge.isEmpty()) badge.append(' ');
             badge.append(ClientFormatUtil.formatDistance(ClientFormatUtil.distanceTo(self, st.x(), st.y(), st.z())));
         }
-        if (!badge.isEmpty()) {
-            String txt = badge.toString();
-            int tw = font.width(txt);
-            int color = st.lowHp() ? 0xFFFF5555 : (st.inCombat() ? 0xFFFFAA44 : (role != null ? role.color() : 0xFF88EEFF));
-            g.drawString(font, txt, width - tw - 3, (height - 8) / 2, color, false);
+
+        String badgeTxt = badge.toString();
+        float badgeScale = 0.85f;
+        int badgeW = badgeTxt.isEmpty() ? 0 : Math.round(font.width(badgeTxt) * badgeScale);
+
+        // Clip long usernames with "..." so they never touch or cover the role/distance badge
+        Component toDraw = nameComp;
+        int maxNameW = (badgeW > 0 ? (width - badgeW - 6) : (width - 4)) - nameX;
+        if (maxNameW > 12 && font.width(nameComp) > maxNameW) {
+            String raw = nameComp.getString();
+            String ellipsis = "...";
+            int avail = Math.max(4, maxNameW - font.width(ellipsis));
+            String clipped = font.plainSubstrByWidth(raw, avail) + ellipsis;
+            toDraw = Component.literal(clipped).setStyle(nameComp.getStyle());
         }
+        int result = g.drawString(font, toDraw, nameX, nameY, nameColor);
+
+        // Thin 1px HP bar along the bottom edge of the member row
+        float hpRatio = Math.max(0.0f, Math.min(1.0f, st.health() / Math.max(1.0f, st.maxHealth())));
+        int hpColor = st.lowHp() ? 0xFFFF3333 : (hpRatio > 0.6f ? 0xFF44DD55 : 0xFFFFCC33);
+        int barW = Math.max(8, width - 4);
+        g.fill(2, height - 2, 2 + barW, height - 1, 0x88000000);
+        g.fill(2, height - 2, 2 + Math.round(barW * hpRatio), height - 1, hpColor);
+
+        // Right-aligned compact badge at crisp 0.85x scale
+        if (!badgeTxt.isEmpty()) {
+            int badgeColor = st.lowHp() ? 0xFFFF5555 : (st.inCombat() ? 0xFFFFAA44 : (role != null ? role.color() : 0xFF88EEFF));
+            int bx = width - badgeW - 3;
+            int by = Math.round((height - 8 * badgeScale) / 2.0f);
+            g.pose().pushPose();
+            g.pose().translate(bx, by, 0.0f);
+            g.pose().scale(badgeScale, badgeScale, 1.0f);
+            g.drawString(font, badgeTxt, 0, 0, badgeColor, false);
+            g.pose().popPose();
+        }
+        return result;
     }
 }
